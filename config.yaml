@@ -1,0 +1,63 @@
+# AgentWeather configuration. Secrets never go here; use .env / GitHub Secrets.
+
+project:
+  name: AgentWeather
+  mode: local            # local | cloud (override with AGENTWEATHER_MODE)
+
+location:
+  city: Lahore
+  region: Punjab
+  country: Pakistan
+  latitude: 31.5204
+  longitude: 74.3587
+  timezone: Asia/Karachi # used for display only; all stored data is UTC
+  aqicn_station: null    # set in Phase 2 after the station is verified
+
+data:
+  forecast_horizon_hours: 24
+  rain_event_threshold_mm: 0.1   # hourly precipitation >= this counts as a rain event (revisit after EDA)
+  history_start: null            # set in Phase 4 after Open-Meteo coverage is verified
+
+paths:
+  data_raw: data/raw
+  data_processed: data/processed
+  data_synthetic: data/synthetic
+  models: models
+  reports: reports
+  logs: logs
+  sqlite_db: data/agentweather.sqlite
+
+hopsworks:
+  project_name: null     # fill in for cloud mode
+  feature_group_version: 1
+
+llm:
+  provider: groq
+  model: llama-3.3-70b-versatile   # verify availability in Phase 8
+  timeout_seconds: 30
+  max_retries: 3
+
+api:
+  timeout_seconds: 20
+  max_retries: 3
+  backoff_seconds: 2
+
+# Starting-point thresholds. Review them before relying on alerts.
+alerts:
+  aqi:           {sensitive: 100, unhealthy: 150, very_unhealthy: 200, hazardous: 300}
+  temperature_c: {heat_warning: 40, extreme_heat: 45, cold_warning: 3}
+  uv_index:      {high: 8, extreme: 11}
+  wind_speed_ms: {strong: 10.8, gale: 17.2}
+  precip_mm_h:   {heavy: 7.6}
+  rain_probability: {likely: 0.7}
+  humidity_pct:  {very_low: 20, very_high: 90}
+
+drift:
+  psi_threshold: 0.2          # common rule of thumb: >0.2 is significant
+  ks_pvalue_threshold: 0.05
+  model_error_ratio: 1.5      # recent error / validation error above this = model drift
+  recent_window_hours: 72
+
+logging:
+  level: INFO
+  json: false
