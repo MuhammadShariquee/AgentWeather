@@ -4,8 +4,8 @@ Agentic weather and air-quality forecasting system. It predicts six headline met
 **Lahore, Pakistan** over the next 24 hours (eight model outputs), with a LangGraph agent
 layer for alerts, news-style reports and drift monitoring, and a Streamlit dashboard.
 
-> **Status: Phase 1 of 10 complete (project foundation).** Nothing beyond configuration,
-> logging and project layout exists yet. Sections below marked *(planned)* describe the
+> **Status: Phase 2 of 10 code complete; live API verification still pending (needs your keys).**
+> The API clients exist and pass offline tests, but nothing has been run against the real APIs yet. Sections below marked *(planned)* describe the
 > target design, not working features.
 
 ## Headline metrics and model outputs
@@ -85,8 +85,8 @@ configs/ data/ models/ notebooks/ reports/ scripts/ tests/ .github/workflows/
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Scaffolding, config, logging | Done |
-| 2 | API integrations (OpenWeather, AQICN, Open-Meteo), verify Lahore station | Next |
-| 3 | Live ingestion, features, local storage, hourly GitHub Action | |
+| 2 | API integrations (OpenWeather, AQICN, Open-Meteo), verify Lahore station | Code done; live verification pending |
+| 3 | Live ingestion, features, local storage, hourly GitHub Action | Next |
 | 4 | Historical backfill and targets | |
 | 5 | EDA | |
 | 6 | Models (baseline, classical, SARIMAX, LSTM) | |
@@ -95,8 +95,28 @@ configs/ data/ models/ notebooks/ reports/ scripts/ tests/ .github/workflows/
 | 9 | Dashboard | |
 | 10 | CI/CD, deployment, report | |
 
+## Phase 2: API verification
+
+Clients live in `src/ingestion/` (`http.py`, `openweather.py`, `aqicn.py`, `openmeteo.py`).
+They share one HTTP layer with timeouts, retries/backoff, `Retry-After` handling and
+secret-free error messages. Provider findings are in `reports/api_findings.md`.
+
+Run the live check with your keys in `.env`:
+
+```bash
+pip install requests pandas numpy
+python scripts/verify_apis.py            # or --only openweather | aqicn | openmeteo
+python scripts/verify_apis.py --set-station <uid>   # after choosing a verified Lahore station
+```
+
+It writes `reports/api_verification.md` and `.json` (secret-free). Unit tests use hand-written
+fake payloads; they check parsing and failure handling, not that the real APIs match.
+
+**Attribution/terms:** AQICN requires attribution and restricts caching/redistribution;
+Open-Meteo requires crediting CAMS and Open-Meteo. See `reports/api_findings.md`.
+
 ## Known limitations
 
 - Alert thresholds in `config.yaml` are starting points and must be reviewed.
 - The Groq model name and Open-Meteo history coverage dates are unverified.
-- Nothing has been tested against live APIs yet.
+- Nothing has been tested against live APIs yet; see `reports/api_findings.md` for what is only documented.

@@ -41,6 +41,7 @@ api:
   timeout_seconds: 20
   max_retries: 3
   backoff_seconds: 2
+  openmeteo_chunk_days: 90   # request window; actual server limit is probed by verify_apis.py
 
 # Starting-point thresholds. Review them before relying on alerts.
 alerts:
