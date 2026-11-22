@@ -3,6 +3,18 @@
 One integrated project. Each phase updates this codebase in place; nothing is split into
 separate phase folders. Newest phase first.
 
+## Pre-Phase 3 corrections
+
+**Fixed**
+- README counted "eight model outputs" while the target table implied nine. Now stated
+  explicitly everywhere: 6 headline metrics, 8 prediction targets, 9 model output columns
+  (wind direction = 1 target, 2 columns: sin and cos). The only occurrences were in `README.md`.
+
+**Added**
+- README "Data contracts for later phases": confirmed zero precipitation and
+  assumed-zero (field omitted by the API) must stay distinguishable through ingestion,
+  fusion, imputation, features and labels. Enforced by tests in Phase 3.
+
 ## Phase 2: API integrations (code complete; live verification pending)
 
 **Added**

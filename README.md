@@ -1,23 +1,33 @@
 # AgentWeather
 
 Agentic weather and air-quality forecasting system. It predicts six headline metrics for
-**Lahore, Pakistan** over the next 24 hours (eight model outputs), with a LangGraph agent
+**Lahore, Pakistan** over the next 24 hours (8 prediction targets, 9 model output columns), with a LangGraph agent
 layer for alerts, news-style reports and drift monitoring, and a Streamlit dashboard.
 
 > **Status: Phase 2 of 10 code complete; live API verification still pending (needs your keys).**
 > The API clients exist and pass offline tests, but nothing has been run against the real APIs yet. Sections below marked *(planned)* describe the
 > target design, not working features.
 
-## Headline metrics and model outputs
+## Headline metrics, targets and output columns
 
-| Metric | Model output(s) | Task |
-|---|---|---|
-| AQI | AQI | Regression |
-| Temperature | Temperature °C | Regression |
-| Precipitation | Precipitation mm; rain probability | Regression; classification |
-| Humidity | Relative humidity % | Regression |
-| UV Index | UV Index | Regression |
-| Wind | Speed; direction as sin/cos (converted back to degrees for display) | Regression x3 |
+There are **6 headline metrics**, **8 prediction targets** and **9 model output columns**.
+Wind direction is one target but is predicted as two columns (sin and cos), which is why the
+two counts differ.
+
+| # | Headline metric | Prediction target | Output column(s) | Task |
+|---|---|---|---|---|
+| 1 | AQI | AQI | `aqi` | Regression |
+| 2 | Temperature | Temperature °C | `temperature_c` | Regression |
+| 3 | Precipitation | Precipitation mm | `precip_mm` | Regression |
+| 4 | Precipitation | Rain probability | `rain_probability` (from a rain-event label) | Classification |
+| 5 | Humidity | Relative humidity % | `humidity_pct` | Regression |
+| 6 | UV Index | UV Index | `uv_index` | Regression |
+| 7 | Wind | Wind speed | `wind_speed_ms` | Regression |
+| 8 | Wind | Wind direction | `wind_dir_sin`, `wind_dir_cos` (2 columns) | Regression |
+
+Totals: 8 targets = 7 regression targets + 1 classification target. 9 output columns = 8
+regression columns + 1 classification column. Predicted sin/cos are converted back to degrees
+(`atan2`) for display. Column names are provisional until Phase 3 fixes the schema.
 
 ## Architecture *(planned)*
 
@@ -114,6 +124,24 @@ fake payloads; they check parsing and failure handling, not that the real APIs m
 
 **Attribution/terms:** AQICN requires attribution and restricts caching/redistribution;
 Open-Meteo requires crediting CAMS and Open-Meteo. See `reports/api_findings.md`.
+
+## Data contracts for later phases
+
+**Precipitation: confirmed zero vs assumed zero.** OpenWeather omits its `rain` field when
+nothing fell, so a missing field is *not* proof of zero. The Phase 2 client reports `0.0`
+with `precip_assumed_zero=True`; a reported value, including a reported `0`, has the flag
+`False`. Every later phase must keep the two cases distinguishable:
+
+1. The flag travels through raw observations, cleaned data and feature tables (never dropped).
+2. Source fusion and imputation must not merge, average or overwrite it, and must not turn a
+   missing precipitation value into `0`. Gaps stay null (or are filled by a documented
+   strategy that records that it did so).
+3. Rain-event labels and rain-probability metrics must be able to report how many positive and
+   negative labels rest on assumed zeros, and EDA must show that share.
+4. Open-Meteo precipitation is a modelled value, so a `0` there is a modelled zero, not an
+   API-omitted one. Its `source` column keeps that distinction.
+
+Phase 3 adds tests that enforce rules 1 to 3.
 
 ## Known limitations
 
