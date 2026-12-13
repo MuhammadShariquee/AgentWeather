@@ -1,0 +1,9 @@
+# Minimal dependencies for the hourly ingestion job (GitHub Actions).
+pandas>=2.1
+numpy>=1.26
+pyarrow>=14.0
+pyyaml>=6.0
+python-dotenv>=1.0
+requests>=2.31
+tzdata>=2024.1
+hopsworks[python]==5.2.5

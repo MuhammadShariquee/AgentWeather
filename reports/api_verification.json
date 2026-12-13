@@ -1,0 +1,285 @@
+{
+  "run_at_utc": "2026-12-12T21:31:26.990000+00:00",
+  "city": "Lahore",
+  "probes": [
+    {
+      "name": "openweather_current",
+      "required": true,
+      "status": "pass",
+      "details": {
+        "age_minutes": 1.1,
+        "fields": {
+          "source": "openweather",
+          "temperature_c": 11.99,
+          "humidity_pct": 94.0,
+          "pressure_hpa": 1015,
+          "wind_speed_ms": 1.03,
+          "wind_dir_deg": 230,
+          "wind_gust_ms": null,
+          "cloud_pct": 0,
+          "precip_mm_1h": 0.0,
+          "precip_assumed_zero": true
+        },
+        "timestamp_utc": "2026-12-12T21:30:12+00:00"
+      },
+      "error": null,
+      "seconds": 0.59
+    },
+    {
+      "name": "openweather_forecast",
+      "required": true,
+      "status": "pass",
+      "details": {
+        "entries": 40,
+        "step_hours": [
+          3
+        ],
+        "first_utc": "2026-12-13T00:00:00+00:00",
+        "last_utc": "2026-12-17T21:00:00+00:00",
+        "rain_probability_present": true,
+        "entries_with_rain_key": 0
+      },
+      "error": null,
+      "seconds": 0.19
+    },
+    {
+      "name": "openweather_air_pollution",
+      "required": false,
+      "status": "pass",
+      "details": {
+        "timestamp_utc": "2026-12-12T21:30:12+00:00",
+        "source": "openweather",
+        "aqi_openweather_1_to_5": 5,
+        "co_ugm3": 1488.66,
+        "no_ugm3": 0,
+        "no2_ugm3": 13.48,
+        "o3_ugm3": 35.04,
+        "so2_ugm3": 1.55,
+        "pm2_5_ugm3": 168.15,
+        "pm10_ugm3": 214.36,
+        "nh3_ugm3": 2.71
+      },
+      "error": null,
+      "seconds": 0.27
+    },
+    {
+      "name": "openweather_one_call_uv",
+      "required": false,
+      "status": "info",
+      "details": {
+        "interpretation": "One Call 3.0 rejected this key. If the other OpenWeather probes passed, the key is valid but not subscribed to One Call 3.0, so live UV index is unavailable from OpenWeather."
+      },
+      "error": "ApiAuthError: HTTP 401 from https://api.openweathermap.org/data/3.0/onecall: Please note that using One Call 3.0 requires a separate subscription to the One Call by Call plan. Learn more here https://openweathermap.org/price. If you have a valid subscription to the One Call by",
+      "seconds": 0.09
+    },
+    {
+      "name": "aqicn_search",
+      "required": true,
+      "status": "pass",
+      "details": {
+        "keyword": "Lahore",
+        "hits": 1,
+        "sample": [
+          {
+            "uid": 11765,
+            "name": "Lahore US Embassy, Pakistan",
+            "aqi": null,
+            "age_min": 953791.4
+          }
+        ]
+      },
+      "error": null,
+      "seconds": 0.96
+    },
+    {
+      "name": "aqicn_stations_in_bounds",
+      "required": false,
+      "status": "pass",
+      "details": {
+        "box_degrees": 0.3,
+        "stations": 0,
+        "with_current_aqi": 0
+      },
+      "error": null,
+      "seconds": 0.22
+    },
+    {
+      "name": "aqicn_candidate_feed",
+      "required": true,
+      "status": "pass",
+      "details": {
+        "uid": 11765,
+        "name": "Lahore US Embassy, Pakistan",
+        "aqi": 34,
+        "age_minutes": 953791.4,
+        "pollutants_reported": [
+          "iaqi_pm25"
+        ],
+        "weather_reported": [
+          "temperature_c",
+          "humidity_pct",
+          "pressure_hpa",
+          "wind_speed_ms"
+        ],
+        "attributions": [
+          "Pakistan Air Quality Monitor - US EPA",
+          "World Air Quality Index Project"
+        ]
+      },
+      "error": null,
+      "seconds": 0.27
+    },
+    {
+      "name": "aqicn_station_comparison",
+      "required": false,
+      "status": "pass",
+      "details": {
+        "stations_checked": 1,
+        "table": [
+          {
+            "uid": "11765",
+            "name": "Lahore US Embassy, Pakistan",
+            "distance_km": null,
+            "aqi": 34,
+            "age_minutes": 953791.4,
+            "has_pm25": true,
+            "pollutants": 1,
+            "fresh": false
+          }
+        ],
+        "recommendation": null,
+        "note": "A station's current freshness says nothing about its history; check reliability over several days before committing."
+      },
+      "error": null,
+      "seconds": 0.18
+    },
+    {
+      "name": "openmeteo_archive_weather",
+      "required": true,
+      "status": "pass",
+      "details": {
+        "rows": 72,
+        "expected": 72,
+        "columns": {
+          "temperature_c": {
+            "non_null": 72,
+            "total": 72
+          },
+          "humidity_pct": {
+            "non_null": 72,
+            "total": 72
+          },
+          "precip_mm": {
+            "non_null": 72,
+            "total": 72
+          },
+          "wind_speed_ms": {
+            "non_null": 72,
+            "total": 72
+          },
+          "wind_dir_deg": {
+            "non_null": 72,
+            "total": 72
+          }
+        }
+      },
+      "error": null,
+      "seconds": 0.68
+    },
+    {
+      "name": "openmeteo_archive_latest_available",
+      "required": false,
+      "status": "pass",
+      "details": {
+        "last_non_null_utc": "2026-12-12T23:00:00+00:00",
+        "lag_days": -0.1
+      },
+      "error": null,
+      "seconds": 0.14
+    },
+    {
+      "name": "openmeteo_archive_uv_index",
+      "required": false,
+      "status": "pass",
+      "details": {
+        "returned": true,
+        "non_null": 0
+      },
+      "error": null,
+      "seconds": 0.14
+    },
+    {
+      "name": "openmeteo_air_quality_recent",
+      "required": true,
+      "status": "pass",
+      "details": {
+        "rows": 168,
+        "columns": {
+          "us_aqi": {
+            "non_null": 168,
+            "total": 168
+          },
+          "pm2_5": {
+            "non_null": 168,
+            "total": 168
+          },
+          "pm10": {
+            "non_null": 168,
+            "total": 168
+          },
+          "nitrogen_dioxide": {
+            "non_null": 168,
+            "total": 168
+          },
+          "sulphur_dioxide": {
+            "non_null": 168,
+            "total": 168
+          },
+          "ozone": {
+            "non_null": 168,
+            "total": 168
+          },
+          "carbon_monoxide": {
+            "non_null": 168,
+            "total": 168
+          },
+          "uv_index": {
+            "non_null": 168,
+            "total": 168
+          }
+        }
+      },
+      "error": null,
+      "seconds": 0.67
+    },
+    {
+      "name": "openmeteo_air_quality_first_available_date",
+      "required": false,
+      "status": "pass",
+      "details": {
+        "first_date_with_us_aqi": "2022-08-05",
+        "requests_used": 14,
+        "caveat": "Bisection assumes availability is continuous after the first date; Phase 4 must still check for gaps."
+      },
+      "error": null,
+      "seconds": 1.95
+    },
+    {
+      "name": "openmeteo_long_range_requests",
+      "required": false,
+      "status": "pass",
+      "details": {
+        "archive_365d": {
+          "ok": true,
+          "rows": 8760
+        },
+        "air_quality_365d": {
+          "ok": true,
+          "rows": 8760
+        }
+      },
+      "error": null,
+      "seconds": 1.24
+    }
+  ]
+}

@@ -74,3 +74,19 @@ def test_client_requests_station_feed_with_token():
     call = session.calls[0]
     assert call["url"] == "https://api.waqi.info/feed/@11765/"
     assert call["params"] == {"token": "TOK"}
+
+
+def test_bounds_parses_station_time_to_utc():
+    payload = {"status": "ok", "data": [
+        {"uid": 3, "lat": 31.5, "lon": 74.3, "aqi": "88",
+         "station": {"name": "C", "time": "2026-12-07T16:00:00+05:00"}},
+        {"uid": 4, "lat": 31.6, "lon": 74.4, "aqi": "-", "station": {"name": "D", "time": "bad"}}]}
+    first, second = parse_bounds(payload)
+    assert first["station_time_utc"] == datetime(2026, 12, 7, 11, 0, tzinfo=UTC)
+    assert second["station_time_utc"] is None
+
+
+def test_city_feed_uses_lowercase_name_path():
+    session = FakeSession(FakeResponse(200, FEED))
+    AqicnClient("TOK", HttpClient(session=session)).feed_city(" Lahore ")
+    assert session.calls[0]["url"] == "https://api.waqi.info/feed/lahore/"

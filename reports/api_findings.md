@@ -1,70 +1,72 @@
 # API findings (Phase 2)
 
-**Evidence levels used below**
-- **Documented**: read in official/provider documentation or provider pages during Phase 2 (21 Nov 2026).
-  Documentation can be wrong or out of date.
-- **Live-tested**: observed from a real call. **Nothing is live-tested yet.** The build
-  environment could not reach any of the API hosts and had no credentials. Run
-  `python scripts/verify_apis.py` on your machine; it writes `reports/api_verification.md/json`
-  with the real results and is the only source for "Live-tested" claims.
+**Evidence levels**
+- **Live-tested**: observed in a real run of `scripts/verify_apis.py` (first run: 7 Dec 2026,
+  report generated 11:41 UTC, from the project owner's machine in Pakistan).
+- **Documented**: read in provider documentation; not confirmed by a live run.
+- **Unverified**: neither.
 
-## OpenWeather (live weather)
+## Live results (first run, 7 Dec 2026)
 
-| Item | Finding | Evidence |
-|---|---|---|
-| Free plan (no card) | Current weather, 5-day/3-hour forecast, Air Pollution, Geocoding. 60 calls/min, 1,000,000 calls/month | Documented |
-| UV index | Not in the free endpoints. Standalone UV API retired 2021; UV is in **One Call 3.0** | Documented |
-| One Call 3.0 | Separate subscription; first 1,000 calls/day free; **requires card details** | Documented |
-| Precipitation | Current weather reports `rain.1h` (mm) only when rain exists; forecast gives `pop` (0 to 1) and `rain.3h` | Documented; client treats a missing key as 0.0 and sets `precip_assumed_zero=True` |
-| Air Pollution API | OpenWeather's own 1 to 5 AQI scale (not US AQI); history from 27 Nov 2020 | Documented |
-| Forecast resolution | 3-hourly (hourly forecast is a paid plan) | Documented |
+### OpenWeather: works (free key)
+| Item | Result |
+|---|---|
+| Current weather | Pass. Fresh (under 1 minute old). Sample: 20.0 °C, 45% humidity, wind 4.6 m/s from 350°, 40% cloud |
+| Forecast | Pass. 40 entries, 3-hour steps, `pop` present. **Only 1 of 40 entries carried a rain field**, so 39 are assumed zeros under the data contract in the README |
+| Current precipitation | No `rain` field, so reported as `0.0` with `precip_assumed_zero=True` (this is the case the data contract protects) |
+| Air Pollution endpoint | Pass. Live PM2.5 77.5 and PM10 104.6 µg/m³, plus NO2, O3, SO2, CO, NH3. Uses OpenWeather's own 1 to 5 index (it showed 5), not US AQI. How the values are produced (station vs model) is **unverified** |
+| UV index (One Call 3.0) | **Not available on this key.** HTTP 401: One Call 3.0 needs a separate subscription |
 
-Consequence: with a free key, live UV must come from another source (see Decisions).
+### AQICN: no usable live Lahore station found so far
+| Item | Result |
+|---|---|
+| Token / API | Works (search, feed and map endpoints responded) |
+| Search "Lahore" | 1 result: `@11765` "Lahore US Embassy, Pakistan" |
+| Station freshness | **About 657 days old** (age 946,001 minutes; last update around February 2025). Its `aqi: 34` is an old reading, not a current one |
+| Pollutants on that station | PM2.5 only (plus temperature, humidity, pressure, wind) |
+| Stations with current data within about 30 km (map bounds) | **0** |
+| Cause of the stale feed | Unknown. Not investigated |
+| Not yet probed | City feed (`feed/lahore/`), nearest-station geo feed, a ~110 km search box, keywords "Pakistan"/"Punjab". The updated script now probes these. Re-run `python scripts/verify_apis.py --only aqicn` |
 
-## AQICN / WAQI (live station-based air quality)
+The first version of the script reported this stale station as **PASS**. That was a script bug,
+fixed in the same phase: stale data now shows as `info`/`fail`, and a required probe,
+`aqicn_fresh_station_available`, passes only if a station updated within 180 minutes with PM2.5
+is found.
 
-| Item | Finding | Evidence |
-|---|---|---|
-| Base / auth | `https://api.waqi.info`, free token as `token=` query parameter | Documented |
-| Endpoints used | `/feed/@<uid>/`, `/feed/geo:<lat>;<lon>/`, `/search/?keyword=`, `/map/bounds/?latlng=` | Documented (bounds endpoint only partially confirmed) |
-| Quota | Default 1,000 requests per second per token | Documented |
-| Lahore station candidate | aqicn.org lists "Lahore US Embassy (ID: H11765)" with feed `https://api.waqi.info/feed/@11765/` | Documented. **Not live-tested; freshness, pollutants and reliability unknown** |
-| Other Lahore stations | AQICN's Lahore map shows several; which ones expose PM2.5 and update reliably is unknown | Not verified. `verify_apis.py` ranks nearby stations |
-| History | Not available through the JSON API (data-platform page only) | Documented |
-| `iaqi` values | Per-pollutant AQI sub-indices, not concentrations | Documented |
-| Data caveat | Provider states data are unvalidated and may be amended without notice | Documented |
+### Open-Meteo: works
+| Item | Result |
+|---|---|
+| Archive weather (3 days, Jan 2024) | Pass. 72 of 72 rows, no nulls in any of the 5 variables |
+| **Archive "latest" data** | The archive returned non-null values through 23:00 UTC on the day of the run, i.e. **hours that had not happened yet**. Its most recent days are therefore not observations or reanalysis. Backfills must stop several days before today (exact margin to be measured in Phase 4) |
+| **UV in archive** | **Not available.** `uv_index` is accepted but every value is null |
+| Air quality, last 7 days | Pass. 168 of 168 non-null for `us_aqi`, `pm2_5`, `pm10`, NO2, SO2, ozone, CO and `uv_index` |
+| **Air quality history start** | **2022-08-05** (found by bisection in 14 requests), about 4.3 years of hourly data. Assumes no gaps afterwards: **to be checked in Phase 4** |
+| 365-day requests | Both APIs returned 8,760 rows. In the first run one request hit a 20 s read timeout and needed a retry; a later run was fast (about 1 to 2 s). **Latency is variable**: keep retries and moderate chunk sizes |
 
-**Terms of use (matters for this project).** The AQICN terms say the data cannot be used in
-paid applications, cannot be "redistributed as cached or archived data", and require attribution
-to the World Air Quality Index project and the originating agency. Hourly storage in a Feature
-Store plus a public dashboard sits close to that line. For a non-commercial course project it
-is probably acceptable, but this is not legal advice and not something I can settle. Mitigations
-already planned: show attribution on the dashboard, do not offer raw AQICN data for download,
-and mention this to your instructor. Decide before Phase 7.
+## Documented only (not live-tested)
+- OpenWeather free plan: 60 calls/min, 1,000,000/month. One Call 3.0 has 1,000 free calls/day but needs a card.
+- Open-Meteo air quality is CAMS-**modelled** data; the global model is listed at roughly 45 km resolution and 3-hourly. Attribution to CAMS and Open-Meteo is required.
+- Open-Meteo free-tier rate limits were not checked.
+- Groq (Phase 8) and Hopsworks (Phase 7) were not touched.
 
-## Open-Meteo (historical backfill)
+## AQICN terms of use
+The terms restrict use in paid apps and "redistribution as cached or archived data", and
+require attribution to the World Air Quality Index project and the originating agency. This
+matters less if AQICN is not used for live data, but it still applies to anything stored from it.
+Not legal advice; mention it to your instructor.
 
-| Item | Finding | Evidence |
-|---|---|---|
-| Historical weather | `https://archive-api.open-meteo.com/v1/archive`; `start_date`, `end_date` (yyyy-mm-dd) and `hourly` are the key parameters; reanalysis coverage back to 1940 | Documented |
-| Air quality | `https://air-quality-api.open-meteo.com/v1/air-quality`; variables include `us_aqi`, `pm2_5`, `pm10`, gases and `uv_index`; `start_date`/`end_date` supported; `past_days` 0 to 92 | Documented |
-| Air quality source | CAMS **modelled** data. A global model is listed at ~45 km resolution, 3-hourly, with history "August 2022 onwards"; the European reanalysis (2013 onwards) covers Europe only, not Lahore | Documented (the row naming the model was not visible in what I read; confirm with the probe) |
-| Attribution | Required: credit CAMS ENSEMBLE data and Open-Meteo | Documented |
-| UV index in archive | Unknown. UV is documented in the air-quality API, not confirmed for the archive | **Unverified**; probe `openmeteo_archive_uv_index` |
-| Free-tier rate limits, max range per request, recent-day lag | I did not read these | **Unverified**; probes `openmeteo_long_range_requests`, `openmeteo_archive_latest_available` |
+## Decisions (accepted 13 Dec 2026, implemented in Phase 3)
 
-Consequence: modelled air quality for Lahore is coarse (tens of km) and likely to understate
-local peaks compared with a ground station. History may only reach back to about mid-2022.
+1. **UV and AQI source: Open-Meteo air quality (`us_aqi`, `uv_index`)** for both history and live.
+   The report must say plainly that the AQI target is a CAMS-modelled value (about 45 km), not a
+   ground-station measurement. Whether UV has history back to 2022-08-05 is checked in Phase 4.
+2. **AQICN is kept** but a reading older than 180 minutes is treated as unavailable and logged
+   (`stale`). If a fresh station appears it is used automatically, as its own `aqicn_*` columns.
+3. **Hopsworks is used from Phase 3** (cloud mode) so the hourly job has persistent storage.
+4. **Tell your instructor** that AQICN has no live Lahore station and what replaced it.
 
-## Decisions needed (not made yet)
-
-1. **Live UV source.** Options: Open-Meteo air-quality `uv_index` (modelled, keyless) or OpenWeather One Call 3.0
-   (card required). Leaning to Open-Meteo for both live and history so UV is consistent. Decide in Phase 3 after the probe.
-2. **Training AQI target.** Backfill can only be modelled (Open-Meteo), while live data is station-based (AQICN).
-   The two are different quantities. Leaning to: train on one consistent definition, keep a `source` column,
-   and measure the offset between them once a few weeks of live AQICN data exist. Decide in Phase 4.
-3. **AQICN station.** Choose after seeing live results, then `python scripts/verify_apis.py --set-station <uid>`.
-4. **AQICN terms handling.** See above.
-
-## Not covered in Phase 2
-Groq (Phase 8) and Hopsworks (Phase 7) were not touched.
+**Design choice made by the assistant (change if you disagree):** model-facing WEATHER variables
+also use Open-Meteo first (OpenWeather only as fallback and as separate `ow_*` columns), not just
+AQI and UV. Reason: it is the only source with history for every variable, so training and live
+data share one definition (no training/serving skew). Cost: the newest Open-Meteo hours may be
+model output rather than reanalysis. Switchable in `config.yaml` under `fusion.priority`.

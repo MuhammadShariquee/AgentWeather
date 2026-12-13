@@ -47,6 +47,14 @@ class Probe:
     seconds: float = 0.0
 
 
+class ProbeNote(Exception):  # noqa: N818 - not an error: a finding worth recording
+    """Raised by a probe that worked technically but whose result needs a caveat."""
+
+    def __init__(self, message: str, details: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.details = details
+
+
 class Runner:
     def __init__(self, redactor: Redactor) -> None:
         self.probes: list[Probe] = []
@@ -67,6 +75,9 @@ class Runner:
             else:
                 probe.status = "fail"
             probe.error = self._redactor.scrub(f"{type(exc).__name__}: {exc}")
+        except ProbeNote as exc:
+            probe.status, probe.details = "info", exc.details
+            probe.error = self._redactor.scrub(str(exc))
         except Exception as exc:  # noqa: BLE001 - a probe must never crash the whole run
             probe.status = "fail"
             probe.error = self._redactor.scrub(f"{type(exc).__name__}: {exc}")
@@ -141,51 +152,81 @@ def verify_openweather(runner: Runner, settings: Settings, http: HttpClient) -> 
 
 
 # ----------------------------------------------------------------------------- AQICN
+KEYWORDS = ("Lahore", "Pakistan", "Punjab")
+WIDE_BOX_DEGREES = 1.0  # about 110 km each way
+
+
 def verify_aqicn(runner: Runner, settings: Settings, http: HttpClient, candidate: str) -> None:
     token = settings.secrets.aqicn_token
     if not token:
-        for name, required in (("aqicn_search", True), ("aqicn_stations_in_bounds", False),
-                               ("aqicn_candidate_feed", True), ("aqicn_station_comparison", False)):
+        for name, required in (
+            ("aqicn_search", True), ("aqicn_stations_in_bounds", False),
+            ("aqicn_geo_feed", False), ("aqicn_city_feed", False),
+            ("aqicn_candidate_feed", False), ("aqicn_station_comparison", False),
+            ("aqicn_fresh_station_available", True),
+        ):
             runner.skip(name, "AQICN_TOKEN not set", required=required)
         return
     loc = settings.location
     client = AqicnClient(token, http)
     pool: dict[str, dict[str, Any]] = {}
+    state: dict[str, Any] = {}
 
-    def search() -> dict[str, Any]:
-        hits = client.search(loc.city)
-        for h in hits:
-            pool.setdefault(str(h["uid"]), {"name": h["name"]})
-        return {"keyword": loc.city, "hits": len(hits),
-                "sample": [{"uid": h["uid"], "name": h["name"], "aqi": h["aqi"],
-                            "age_min": minutes_ago(h["last_update_utc"])} for h in hits[:15]]}
+    def remember(uid: Any, name: Any, lat: Any = None, lon: Any = None,
+                 updated: datetime | None = None) -> None:
+        entry = pool.setdefault(str(uid), {"name": name})
+        try:
+            entry["distance_km"] = round(
+                haversine_km(loc.latitude, loc.longitude, float(lat), float(lon)), 1)
+        except (TypeError, ValueError):
+            pass
+        if updated is not None:
+            entry["listed_age_minutes"] = minutes_ago(updated)
 
-    def bounds() -> dict[str, Any]:
-        d = 0.3
-        items = client.stations_in_bounds(loc.latitude - d, loc.longitude - d,
-                                          loc.latitude + d, loc.longitude + d)
-        for s in items:
-            entry = pool.setdefault(str(s["uid"]), {"name": s["name"]})
-            if s["lat"] is not None and s["lon"] is not None:
-                entry["distance_km"] = round(
-                    haversine_km(loc.latitude, loc.longitude, float(s["lat"]), float(s["lon"])), 1)
-        with_value = [s for s in items if s["aqi"] is not None]
-        return {"box_degrees": d, "stations": len(items), "with_current_aqi": len(with_value)}
-
-    def candidate_feed() -> dict[str, Any]:
-        row = client.feed_station(candidate)
+    def feed_summary(row: dict[str, Any]) -> dict[str, Any]:
+        age = minutes_ago(row["timestamp_utc"])
         return {"uid": row["station_uid"], "name": row["station_name"], "aqi": row["aqi"],
-                "age_minutes": minutes_ago(row["timestamp_utc"]),
+                "last_update_utc": row["timestamp_utc"].isoformat(), "age_minutes": age,
+                "age_days": None if age is None else round(age / 1440, 1),
+                "fresh": age is not None and age <= FRESH_MINUTES,
                 "pollutants_reported": [k for k in row if k.startswith("iaqi_")
                                         and row[k] is not None],
-                "weather_reported": [k for k in ("temperature_c", "humidity_pct", "pressure_hpa",
-                                                 "wind_speed_ms") if row[k] is not None],
                 "attributions": row["attributions"]}
 
-    runner.run("aqicn_search", search)
-    runner.run("aqicn_stations_in_bounds", bounds, required=False)
-    pool.setdefault(candidate, {"name": "(configured candidate)"})
-    runner.run("aqicn_candidate_feed", candidate_feed)
+    def fresh_or_note(row: dict[str, Any], what: str) -> dict[str, Any]:
+        remember(row["station_uid"], row["station_name"], row["station_lat"],
+                 row["station_lon"], row["timestamp_utc"])
+        summary = feed_summary(row)
+        if not summary["fresh"]:
+            raise ProbeNote(
+                f"{what}: station '{summary['name']}' last updated {summary['age_days']} days "
+                f"ago; its aqi={summary['aqi']} is NOT a current reading", summary)
+        return summary
+
+    def search() -> dict[str, Any]:
+        per_keyword = {}
+        for keyword in KEYWORDS:
+            hits = client.search(keyword)
+            per_keyword[keyword] = len(hits)
+            for h in hits:
+                geo = h["geo"] or [None, None]
+                remember(h["uid"], h["name"], geo[0] if len(geo) > 0 else None,
+                         geo[1] if len(geo) > 1 else None, h["last_update_utc"])
+        return {"hits_per_keyword": per_keyword, "stations_known": len(pool)}
+
+    def bounds() -> dict[str, Any]:
+        d = WIDE_BOX_DEGREES
+        items = client.stations_in_bounds(loc.latitude - d, loc.longitude - d,
+                                          loc.latitude + d, loc.longitude + d)
+        fresh = 0
+        for s in items:
+            remember(s["uid"], s["name"], s["lat"], s["lon"], s["station_time_utc"])
+            age = minutes_ago(s["station_time_utc"])
+            fresh += age is not None and age <= FRESH_MINUTES
+        return {"box_degrees": d, "stations": len(items), "fresh_within_3h": fresh}
+
+    def candidate_feed() -> dict[str, Any]:
+        return fresh_or_note(client.feed_station(candidate), f"candidate @{candidate}")
 
     def compare() -> dict[str, Any]:
         ranked = sorted(pool.items(), key=lambda kv: kv[1].get("distance_km", 999))[:10]
@@ -196,20 +237,36 @@ def verify_aqicn(runner: Runner, settings: Settings, http: HttpClient, candidate
             except Exception as exc:  # noqa: BLE001
                 table.append({"uid": uid, "name": meta["name"], "error": type(exc).__name__})
                 continue
-            age = minutes_ago(row["timestamp_utc"])
-            table.append({
-                "uid": uid, "name": row["station_name"], "distance_km": meta.get("distance_km"),
-                "aqi": row["aqi"], "age_minutes": age, "has_pm25": row["iaqi_pm25"] is not None,
-                "pollutants": sum(row[k] is not None for k in row if k.startswith("iaqi_")),
-                "fresh": age is not None and age <= FRESH_MINUTES})
+            summary = feed_summary(row)
+            table.append({**summary, "distance_km": meta.get("distance_km"),
+                          "has_pm25": row["iaqi_pm25"] is not None,
+                          "n_pollutants": len(summary["pollutants_reported"])})
         usable = [t for t in table if t.get("fresh") and t.get("has_pm25")]
-        usable.sort(key=lambda t: (-(t["pollutants"]), t.get("distance_km") or 999))
+        usable.sort(key=lambda t: (-t["n_pollutants"], t.get("distance_km") or 999))
+        state["recommendation"] = usable[0] if usable else None
+        state["checked"] = len(table)
         return {"stations_checked": len(table), "table": table,
-                "recommendation": usable[0] if usable else None,
-                "note": "A station's current freshness says nothing about its history; "
-                        "check reliability over several days before committing."}
+                "recommendation": state["recommendation"]}
 
+    def fresh_available() -> dict[str, Any]:
+        if state.get("recommendation") is None:
+            raise RuntimeError(
+                f"No AQICN station with a fresh (<= {FRESH_MINUTES} min) PM2.5 reading was found "
+                f"among {state.get('checked', 0)} checked. Live AQICN data is not usable for "
+                f"{loc.city} with this token/search.")
+        return {"station": state["recommendation"]}
+
+    runner.run("aqicn_search", search)
+    runner.run("aqicn_stations_in_bounds", bounds, required=False)
+    runner.run("aqicn_geo_feed", lambda: fresh_or_note(
+        client.feed_geo(loc.latitude, loc.longitude), "nearest station to city centre"),
+        required=False)
+    runner.run("aqicn_city_feed", lambda: fresh_or_note(
+        client.feed_city(loc.city), f"city feed '{loc.city.lower()}'"), required=False)
+    pool.setdefault(candidate, {"name": "(configured candidate)"})
+    runner.run("aqicn_candidate_feed", candidate_feed, required=False)
     runner.run("aqicn_station_comparison", compare, required=False)
+    runner.run("aqicn_fresh_station_available", fresh_available)
 
 
 # ----------------------------------------------------------------------------- Open-Meteo
@@ -226,14 +283,25 @@ def verify_openmeteo(runner: Runner, settings: Settings, http: HttpClient) -> No
 
     def archive_latest() -> dict[str, Any]:
         frame = client.historical_weather(today - timedelta(days=14), today)
-        valid = frame.dropna(subset=["temperature_c"])
-        return {"last_non_null_utc": valid["timestamp_utc"].max().isoformat(),
-                "lag_days": round((datetime.now(UTC) - valid["timestamp_utc"].max())
-                                  .total_seconds() / 86400, 1)}
+        last = frame.dropna(subset=["temperature_c"])["timestamp_utc"].max()
+        now = datetime.now(UTC)
+        hours_ahead = round((last - now).total_seconds() / 3600, 1)
+        details = {"last_non_null_utc": last.isoformat(), "hours_after_now": hours_ahead}
+        if hours_ahead > 0:
+            raise ProbeNote(
+                "archive returned non-null values for hours that have not happened yet, so its "
+                "most recent days are not observation/reanalysis data. End backfills several "
+                "days before today", details)
+        return {**details, "lag_days": round(-hours_ahead / 24, 1)}
 
     def archive_uv() -> dict[str, Any]:
         frame = client.historical_weather(date(2024, 6, 1), date(2024, 6, 2), ["uv_index"])
-        return {"returned": True, "non_null": int(frame["uv_index"].notna().sum())}
+        non_null = int(frame["uv_index"].notna().sum())
+        details = {"non_null": non_null, "total": len(frame)}
+        if non_null == 0:
+            raise ProbeNote("archive accepted uv_index but returned only nulls: no UV history "
+                            "here; use the air-quality API's uv_index", details)
+        return details
 
     def air_recent() -> dict[str, Any]:
         frame = client.air_quality(today - timedelta(days=6), today)
@@ -244,10 +312,16 @@ def verify_openmeteo(runner: Runner, settings: Settings, http: HttpClient) -> No
         def has_data(day: date) -> bool:
             return bool(client.air_quality(day, day, ["us_aqi"])["us_aqi"].notna().any())
         first, probes = find_first_available(has_data, date(2013, 1, 1), date(2024, 1, 1))
-        return {"first_date_with_us_aqi": first.isoformat() if first else None,
-                "requests_used": probes,
-                "caveat": "Bisection assumes availability is continuous after the first date; "
-                          "Phase 4 must still check for gaps."}
+        out: dict[str, Any] = {
+            "first_date_with_us_aqi": first.isoformat() if first else None,
+            "requests_used": probes,
+            "caveat": "Bisection assumes availability is continuous after the first date; "
+                      "Phase 4 must still check for gaps."}
+        if first:
+            day = client.air_quality(first, first, ["us_aqi", "pm2_5", "uv_index"])
+            out["first_day_non_null"] = null_report(day, ["us_aqi", "pm2_5", "uv_index"])
+            out["approx_hours_of_history"] = (today - first).days * 24
+        return out
 
     def long_range() -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -255,8 +329,10 @@ def verify_openmeteo(runner: Runner, settings: Settings, http: HttpClient) -> No
                 date(2023, 1, 1), date(2023, 12, 31))),
                           ("air_quality_365d", lambda: client.air_quality(
                               date(2023, 1, 1), date(2023, 12, 31), ["us_aqi"]))):
+            started = time.perf_counter()
             try:
-                out[label] = {"ok": True, "rows": len(fn())}
+                out[label] = {"ok": True, "rows": len(fn()),
+                              "seconds": round(time.perf_counter() - started, 1)}
             except Exception as exc:  # noqa: BLE001
                 out[label] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         return out

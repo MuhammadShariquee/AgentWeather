@@ -129,6 +129,16 @@ def parse_search(payload: Any) -> list[dict[str, Any]]:
     return hits
 
 
+def _iso_to_utc(raw: Any) -> datetime | None:
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo else None
+
+
 def parse_bounds(payload: Any) -> list[dict[str, Any]]:
     stations = []
     for item in unwrap(payload) or []:
@@ -141,6 +151,7 @@ def parse_bounds(payload: Any) -> list[dict[str, Any]]:
                 "lon": item.get("lon"),
                 "aqi": _aqi(item.get("aqi")),
                 "station_time_raw": station.get("time"),
+                "station_time_utc": _iso_to_utc(station.get("time")),
             }
         )
     return stations
@@ -159,6 +170,10 @@ class AqicnClient:
 
     def feed_station(self, uid: str | int) -> dict[str, Any]:
         return parse_feed(self._get(f"/feed/@{str(uid).lstrip('@')}/"))
+
+    def feed_city(self, name: str) -> dict[str, Any]:
+        """City-name feed, e.g. ``feed/lahore/`` (may map to a different station than search)."""
+        return parse_feed(self._get(f"/feed/{name.strip().lower()}/"))
 
     def feed_geo(self, latitude: float, longitude: float) -> dict[str, Any]:
         return parse_feed(self._get(f"/feed/geo:{latitude};{longitude}/"))

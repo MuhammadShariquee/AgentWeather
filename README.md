@@ -4,8 +4,10 @@ Agentic weather and air-quality forecasting system. It predicts six headline met
 **Lahore, Pakistan** over the next 24 hours (8 prediction targets, 9 model output columns), with a LangGraph agent
 layer for alerts, news-style reports and drift monitoring, and a Streamlit dashboard.
 
-> **Status: Phase 2 of 10 code complete; live API verification still pending (needs your keys).**
-> The API clients exist and pass offline tests, but nothing has been run against the real APIs yet. Sections below marked *(planned)* describe the
+> **Status: Phase 3 of 10 code complete (hourly ingestion + features).**
+> It passes 91 offline tests against fake APIs. It has **not yet been run against the real APIs,
+> Hopsworks or GitHub Actions**: run `python scripts/run_hourly.py` and
+> `python scripts/check_hopsworks.py` and report the output (see Phase 3 below). Sections below marked *(planned)* describe the
 > target design, not working features.
 
 ## Headline metrics, targets and output columns
@@ -95,9 +97,9 @@ configs/ data/ models/ notebooks/ reports/ scripts/ tests/ .github/workflows/
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Scaffolding, config, logging | Done |
-| 2 | API integrations (OpenWeather, AQICN, Open-Meteo), verify Lahore station | Code done; live verification pending |
-| 3 | Live ingestion, features, local storage, hourly GitHub Action | Next |
-| 4 | Historical backfill and targets | |
+| 2 | API integrations (OpenWeather, AQICN, Open-Meteo), verify Lahore station | Done; AQICN station stale |
+| 3 | Live ingestion, features, storage (local + Hopsworks), hourly GitHub Action | Code done; live run pending |
+| 4 | Historical backfill and targets | Next |
 | 5 | EDA | |
 | 6 | Models (baseline, classical, SARIMAX, LSTM) | |
 | 7 | Hopsworks | |
@@ -125,6 +127,77 @@ fake payloads; they check parsing and failure handling, not that the real APIs m
 **Attribution/terms:** AQICN requires attribution and restricts caching/redistribution;
 Open-Meteo requires crediting CAMS and Open-Meteo. See `reports/api_findings.md`.
 
+## Phase 3: hourly ingestion and features
+
+```
+Open-Meteo weather ─┐
+Open-Meteo air/UV ──┤  collect (each source independent; failures recorded, never fatal)
+OpenWeather ────────┤        │
+AQICN (if fresh) ───┘        ▼
+                      raw_* tables (upsert)  ──►  fuse ► validate ► impute ► features
+                                                         │
+                         observations_hourly + features_hourly (upsert, last 72 h) + ingestion_runs
+```
+
+Run it (local mode needs only `.env` keys, no Hopsworks):
+
+```powershell
+python scripts/run_hourly.py --show     # one cycle; prints status per source and the latest rows
+python scripts/check_hopsworks.py       # Hopsworks write/read round trip (needs HOPSWORKS_API_KEY)
+python scripts/check_hopsworks.py --format HUDI   # same, forcing the HUDI table format
+```
+
+**Fusion (source priority, never averaged).** Model-facing columns take the first source with a
+value; the winner is recorded in `<var>_source`.
+
+| Variables | Priority | Why |
+|---|---|---|
+| temperature, humidity, precipitation, wind speed/direction | Open-Meteo archive, then OpenWeather | Open-Meteo is the only source with history, so training and live data use the same definition |
+| `us_aqi`, `uv_index` | Open-Meteo air quality only | Only source with history; modelled (about 45 km), not a station reading |
+| PM2.5, PM10, NO2, SO2, O3, CO | Open-Meteo air quality, then OpenWeather | Fallback only |
+
+Every source also keeps its own columns (`ow_*`, `aqicn_*`) for comparison and drift checks.
+AQICN is fetched every run, but a reading older than 180 minutes is ignored and logged as
+`stale` (the only Lahore station found has been silent for about 660 days).
+
+**Imputation.** The series is reindexed to a complete hourly range. Gaps of up to 3 consecutive
+hours with valid values on both sides are linearly interpolated (wind direction in sin/cos
+space); longer gaps stay null (no partial fill, no extrapolation). Precipitation is never
+imputed. Filled values are flagged (`<var>_imputed`) and tagged `imputed_interpolation`.
+
+**Validation.** Timestamps must be timezone-aware UTC; duplicates are dropped (latest wins);
+out-of-range values become null and are counted, never clipped.
+
+**Features** (one code path for live and backfill; every feature at hour *t* uses data up to *t*
+only): cyclical hour/day-of-week/month, `is_smog_season`, wind direction sin/cos, lags
+(1, 3, 6, 24 h), trailing rolling mean/std (3, 6, 24 h) and 1 h / 3 h differences for 7 key variables.
+Targets (future values) are Phase 4.
+
+**Tables** (local: `data/raw/*.parquet`, `data/processed/*.parquet`, run log in SQLite; cloud:
+Hopsworks feature groups named `aw_<table>`): `raw_openweather`, `raw_openmeteo_weather`,
+`raw_openmeteo_air_quality`, `raw_aqicn`, `observations_hourly`, `features_hourly`,
+`ingestion_runs`. All writes are upserts on a primary key, so re-runs never duplicate rows.
+
+**Hourly GitHub Action:** `.github/workflows/hourly_ingest.yml` (cron at minute 17, manual
+dispatch, no overlapping runs). It is written but **not active**: it needs a GitHub repository
+and these secrets: `OPENWEATHER_API_KEY`, `AQICN_TOKEN`, `HOPSWORKS_API_KEY` (and optionally
+`HOPSWORKS_PROJECT`). It runs in cloud mode because Actions machines do not keep files between runs.
+
+**Hopsworks table format.** Hopsworks 5.x creates feature groups in DELTA format by default, which
+needs an extra library (`hops-deltalake`, possibly unavailable on Windows). If the check fails with
+"delta library is not installed", set `hopsworks.time_travel_format: HUDI` in `config.yaml`. HUDI
+writes start a Hopsworks job each time, so check the insert time printed by `check_hopsworks.py`:
+the hourly run makes about 6 inserts.
+
+**Phase 3 limitations**
+- The newest Open-Meteo hours may be model output rather than reanalysis; EDA must compare them
+  with OpenWeather before they are trusted as training data.
+- Open-Meteo hours are re-fetched every run and the latest values win, so earlier (possibly
+  forecast-based) versions of an hour are not kept.
+- Each run reads the whole raw tables from storage; fine for weeks of data, to be revisited
+  once the multi-year backfill exists.
+- The Hopsworks backend and the workflow are untested until you run them.
+
 ## Data contracts for later phases
 
 **Precipitation: confirmed zero vs assumed zero.** OpenWeather omits its `rain` field when
@@ -141,10 +214,15 @@ with `precip_assumed_zero=True`; a reported value, including a reported `0`, has
 4. Open-Meteo precipitation is a modelled value, so a `0` there is a modelled zero, not an
    API-omitted one. Its `source` column keeps that distinction.
 
-Phase 3 adds tests that enforce rules 1 to 3.
+Enforced by tests in `tests/test_fusion.py`, `tests/test_imputation.py` and
+`tests/test_pipeline.py`. Rule 3 is implemented as the per-run metric
+`assumed_zero_share_last_24h` (stored in `ingestion_runs`); the label-level report arrives with
+the labels in Phase 4.
 
 ## Known limitations
 
 - Alert thresholds in `config.yaml` are starting points and must be reviewed.
 - The Groq model name and Open-Meteo history coverage dates are unverified.
-- Nothing has been tested against live APIs yet; see `reports/api_findings.md` for what is only documented.
+- AQICN's only found Lahore station has not updated for about 657 days, so live AQI cannot come from AQICN unless the extended probe finds another.
+- Open-Meteo air quality (planned AQI/UV source) is modelled at roughly 45 km resolution, not station data.
+- Open-Meteo's archive returns values for hours that have not happened yet; backfills must stop before today.

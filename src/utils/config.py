@@ -72,6 +72,7 @@ class Settings:
     secrets: Secrets
     raw: Mapping[str, Any]
     root: Path = PROJECT_ROOT
+    hopsworks_project: str | None = None
 
     def get(self, dotted_key: str, default: Any = None) -> Any:
         """Read a nested value from the YAML config, e.g. ``get("drift.psi_threshold")``."""
@@ -186,4 +187,13 @@ def load_config(
         raise ConfigError("Cloud mode requires HOPSWORKS_API_KEY to be set")
 
     _validate_data_section(raw)
-    return Settings(mode=mode, location=_parse_location(raw), secrets=secrets, raw=raw)
+    hopsworks_project = (
+        env.get("HOPSWORKS_PROJECT") or (raw.get("hopsworks") or {}).get("project_name") or None
+    )
+    return Settings(
+        mode=mode,
+        location=_parse_location(raw),
+        secrets=secrets,
+        raw=raw,
+        hopsworks_project=hopsworks_project,
+    )

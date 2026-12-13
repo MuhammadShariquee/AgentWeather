@@ -30,6 +30,9 @@ paths:
 hopsworks:
   project_name: null     # fill in for cloud mode
   feature_group_version: 1
+  table_prefix: aw_       # feature group names become aw_<table>
+  time_travel_format: HUDI   # null = library default (DELTA in 5.x, needs an extra library); or HUDI
+  wait_for_job: true         # wait for each write to finish before continuing
 
 llm:
   provider: groq
@@ -62,3 +65,41 @@ drift:
 logging:
   level: INFO
   json: false
+
+ingestion:
+  lookback_hours: 72                 # hours re-fetched from Open-Meteo every run (covers lags/rolling)
+  upsert_tail_hours: 72              # only this many recent hours are re-written each run
+  aqicn_fresh_minutes: 180           # older station readings are treated as unavailable
+  aqicn_candidate_station: "11765"   # used when location.aqicn_station is null (stale as of Dec 2026)
+
+fusion:
+  # Per-group source priority. First source with a value wins; the winner is stored in <var>_source.
+  # Sources not listed are never used for model-facing values (they stay as ow_*/aqicn_* columns).
+  priority:
+    weather: [open-meteo-archive, openweather]
+    air_quality: [open-meteo-air-quality-modelled, openweather]
+
+imputation:
+  max_gap_hours: 3                   # gaps longer than this stay null; precipitation is never imputed
+
+validation:
+  ranges:                            # values outside become null (and are counted), never clipped
+    temperature_c: [-30, 55]
+    humidity_pct: [0, 100]
+    precip_mm: [0, 200]
+    wind_speed_ms: [0, 60]
+    wind_dir_deg: [0, 360]
+    us_aqi: [0, 500]
+    pm2_5: [0, 1500]
+    pm10: [0, 2000]
+    no2: [0, 1000]
+    so2: [0, 1000]
+    o3: [0, 1000]
+    co: [0, 50000]
+    uv_index: [0, 20]
+
+features:
+  lags_hours: [1, 3, 6, 24]
+  rolling_windows_hours: [3, 6, 24]
+  diff_hours: [1, 3]
+  variables: [temperature_c, humidity_pct, precip_mm, wind_speed_ms, us_aqi, pm2_5, uv_index]

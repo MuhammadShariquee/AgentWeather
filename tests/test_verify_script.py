@@ -41,13 +41,15 @@ def hourly(params, null_before=None):
 
 
 class RoutingSession:
-    def __init__(self):
+    def __init__(self, stale=False):
         self.now = int(datetime.now(UTC).timestamp())
+        self.data_time = self.now - (600 * 86400 if stale else 0)  # stale = ~600 days old
+        self.iso = datetime.fromtimestamp(self.data_time, UTC).isoformat(timespec="seconds")
 
     def get(self, url, params=None, timeout=None):
         if "archive-api" in url:
-            if "uv_index" in params["hourly"]:
-                return FakeResponse(400, {"error": True, "reason": "Cannot initialize variable"})
+            if "uv_index" in params["hourly"]:  # observed live: HTTP 200 but every value null
+                return FakeResponse(200, hourly(params, null_before=date(2100, 1, 1)))
             return FakeResponse(200, hourly(params))
         if "air-quality-api" in url:
             return FakeResponse(200, hourly(params, null_before=AQ_START))
@@ -65,14 +67,14 @@ class RoutingSession:
             return FakeResponse(401, {"cod": 401, "message": "Please note that using One Call 3.0"})
         if "/search/" in url:
             return FakeResponse(200, {"status": "ok", "data": [
-                {"uid": 11765, "aqi": "170", "time": {"vtime": self.now},
+                {"uid": 11765, "aqi": "170", "time": {"vtime": self.data_time},
                  "station": {"name": "Lahore US Embassy", "geo": [31.55, 74.33]}}]})
         if "/map/bounds/" in url:
             return FakeResponse(200, {"status": "ok", "data": [
                 {"uid": 11765, "lat": 31.55, "lon": 74.33, "aqi": "170",
-                 "station": {"name": "Lahore US Embassy", "time": "x"}}]})
+                 "station": {"name": "Lahore US Embassy", "time": self.iso}}]})
         if "/feed/" in url:
-            iso = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
+            iso = self.iso
             return FakeResponse(200, {"status": "ok", "data": {
                 "aqi": 170, "idx": 11765,
                 "city": {"name": "Lahore US Embassy", "geo": [31.55, 74.33]},
@@ -80,25 +82,33 @@ class RoutingSession:
         raise AssertionError(f"unexpected URL {url}")
 
 
-def test_full_run_with_fake_network(tmp_path):
+def run_all(stale):
     settings = load_config(env={"OPENWEATHER_API_KEY": "k1234", "AQICN_TOKEN": "t1234"})
-    http = HttpClient(session=RoutingSession(), sleep=lambda s: None, max_retries=0)
+    http = HttpClient(session=RoutingSession(stale), sleep=lambda s: None, max_retries=0)
     runner = verify.Runner(Redactor(settings.secrets.values()))
-
     verify.verify_openweather(runner, settings, http)
     verify.verify_aqicn(runner, settings, http, "11765")
     verify.verify_openmeteo(runner, settings, http)
+    return settings, runner, {p.name: p for p in runner.probes}
 
-    by_name = {p.name: p for p in runner.probes}
+
+def test_full_run_with_fresh_station(tmp_path):
+    settings, runner, by_name = run_all(stale=False)
+
     assert all(p.status == "pass" for p in runner.probes if p.required), {
         p.name: (p.status, p.error) for p in runner.probes}
-    assert by_name["openweather_one_call_uv"].status == "info"  # unsubscribed -> informational
-    assert by_name["openmeteo_archive_uv_index"].status == "fail"  # recorded honestly
+    assert by_name["openweather_one_call_uv"].status == "info"
+    # All-null UV must be reported as a finding, not a pass.
+    assert by_name["openmeteo_archive_uv_index"].status == "info"
+    assert by_name["openmeteo_archive_uv_index"].details["non_null"] == 0
+    assert by_name["openmeteo_archive_latest_available"].status in ("info", "pass")
     assert by_name["openmeteo_archive_weather"].details["rows"] == 72
     first = by_name["openmeteo_air_quality_first_available_date"].details
     assert first["first_date_with_us_aqi"] == AQ_START.isoformat()
-    rec = by_name["aqicn_station_comparison"].details["recommendation"]
-    assert rec["uid"] == "11765" and rec["has_pm25"]
+    assert first["first_day_non_null"]["uv_index"]["non_null"] > 0
+    rec = by_name["aqicn_fresh_station_available"].details["station"]
+    assert rec["uid"] == 11765 and rec["has_pm25"]
+    assert by_name["aqicn_geo_feed"].status == "pass"
 
     verify.write_reports(runner, settings.__class__(
         mode=settings.mode, location=settings.location, secrets=settings.secrets,
@@ -107,3 +117,14 @@ def test_full_run_with_fake_network(tmp_path):
     saved = (tmp_path / "api_verification.json").read_text()
     assert "k1234" not in saved and "t1234" not in saved
     assert json.loads(saved)["probes"]
+
+
+def test_stale_station_is_never_reported_as_a_pass():
+    """Regression test for the live finding: the only Lahore station was ~600+ days stale."""
+    _, _, by_name = run_all(stale=True)
+
+    assert by_name["aqicn_candidate_feed"].status == "info"
+    assert "NOT a current reading" in by_name["aqicn_candidate_feed"].error
+    assert by_name["aqicn_geo_feed"].status == "info"
+    assert by_name["aqicn_fresh_station_available"].status == "fail"
+    assert "not usable" in by_name["aqicn_fresh_station_available"].error
