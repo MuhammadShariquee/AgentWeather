@@ -69,6 +69,17 @@ class HopsworksStore:
             ):
                 frame[column] = frame[column].astype("float64")
 
+        # HSFS/Avro requires native Python bool values, not numpy.bool_.
+        for column in frame.columns:
+            if pd.api.types.is_bool_dtype(frame[column].dtype):
+                values = [
+                    None if pd.isna(value) else bool(value)
+                    for value in frame[column].tolist()
+                ]
+                frame[column] = pd.Series(
+                    values, index=frame.index, dtype=object
+                )
+
         return frame
 
     def _add_precombine_seq(

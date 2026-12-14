@@ -1,3 +1,4 @@
+
 """HopsworksStore logic against a FAKE hopsworks module (the real service is not contacted)."""
 import sys
 import types
@@ -60,7 +61,10 @@ def make(fake, **kwargs):
 
 
 def sample():
-    return pd.DataFrame({"timestamp_utc": hours(0, 1), "temperature_c": [1.0, 2.0]})
+    return pd.DataFrame({
+        "timestamp_utc": hours(0, 1),
+        "temperature_c": [1.0, 2.0],
+    })
 
 
 def test_login_uses_key_and_optional_project(fake_hopsworks):
@@ -76,7 +80,8 @@ def test_default_does_not_force_a_table_format(fake_hopsworks):
     created = fs.created[0]
     assert "time_travel_format" not in created
     assert created["name"] == "aw_observations_hourly"
-    assert created["primary_key"] == ["timestamp_utc"] and created["event_time"] == "timestamp_utc"
+    assert created["primary_key"] == ["timestamp_utc"]
+    assert created["event_time"] == "timestamp_utc"
 
 
 def test_configured_table_format_and_job_waiting_are_passed_through(fake_hopsworks):
@@ -84,7 +89,7 @@ def test_configured_table_format_and_job_waiting_are_passed_through(fake_hopswor
     store = make(fake_hopsworks, time_travel_format="HUDI", wait_for_job=False)
     store.upsert(tables.FEATURES, sample())
     assert fs.created[0]["time_travel_format"] == "HUDI"
-    assert fs.data  # inserted
+    assert fs.data
 
 
 def test_insert_waits_for_job_by_default(fake_hopsworks):
@@ -98,8 +103,12 @@ def test_read_converts_timestamps_to_utc_and_missing_table_is_empty(fake_hopswor
     fs, _ = fake_hopsworks
     store = make(fake_hopsworks)
     assert store.read(tables.OBSERVATIONS).empty
-    fs.data["aw_observations_hourly"] = pd.DataFrame(
-        {"timestamp_utc": pd.to_datetime(["2026-12-12 00:00:00"]), "temperature_c": [1.0]})
+
+    fs.data["aw_observations_hourly"] = pd.DataFrame({
+        "timestamp_utc": pd.to_datetime(["2026-12-12 00:00:00"]),
+        "temperature_c": [1.0],
+    })
+
     got = store.read(tables.OBSERVATIONS)
     assert str(got["timestamp_utc"].dt.tz) == "UTC"
 
@@ -177,3 +186,27 @@ def test_invalid_fetched_at_is_rejected(fake_hopsworks):
         store.upsert(tables.RAW_OPENMETEO_WEATHER, frame)
 
     assert not fs.created
+
+
+def test_boolean_columns_are_native_python_bools_and_preserve_nulls(fake_hopsworks):
+    fs, _ = fake_hopsworks
+    store = make(fake_hopsworks)
+
+    frame = pd.DataFrame({
+        "timestamp_utc": pd.date_range(
+            "2026-12-14", periods=3, freq="h", tz="UTC"
+        ),
+        "ow_precip_assumed_zero": pd.Series(
+            [True, False, None], dtype="boolean"
+        ),
+    })
+
+    store.upsert(tables.OBSERVATIONS, frame)
+
+    uploaded = fs.data["aw_observations_hourly"]
+    values = uploaded["ow_precip_assumed_zero"].tolist()
+
+    assert values == [True, False, None]
+    assert type(values[0]) is bool
+    assert type(values[1]) is bool
+    assert values[2] is None
