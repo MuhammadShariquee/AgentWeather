@@ -110,3 +110,70 @@ def test_delete_table(fake_hopsworks):
     store.upsert("connection_test", sample(), key=["timestamp_utc"])
     store.delete_table("connection_test")
     assert fs.deleted == ["aw_connection_test"]
+
+
+def test_raw_upload_uses_fetched_at_for_numeric_precombine(fake_hopsworks):
+    fs, _ = fake_hopsworks
+    store = make(fake_hopsworks)
+
+    frame = pd.DataFrame({
+        "timestamp_utc": hours(0, 1),
+        "temperature_c": [20.0, 21.0],
+        "fetched_at_utc": pd.to_datetime(
+            ["2026-12-14T10:00:00Z", "2026-12-14T10:05:00Z"],
+            utc=True,
+        ),
+    })
+
+    store.upsert(tables.RAW_OPENMETEO_WEATHER, frame)
+
+    uploaded = fs.data["aw_raw_openmeteo_weather"]
+
+    assert "precombine_seq" in uploaded.columns
+    assert uploaded["precombine_seq"].dtype == "int64"
+    assert uploaded["precombine_seq"].is_monotonic_increasing
+    assert fs.created[0]["hudi_precombine_key"] == "precombine_seq"
+
+
+def test_processed_upload_generates_numeric_precombine(fake_hopsworks):
+    fs, _ = fake_hopsworks
+    store = make(fake_hopsworks)
+
+    store.upsert(tables.OBSERVATIONS, sample())
+
+    uploaded = fs.data["aw_observations_hourly"]
+
+    assert uploaded["precombine_seq"].dtype == "int64"
+    assert uploaded["precombine_seq"].notna().all()
+    assert fs.created[0]["hudi_precombine_key"] == "precombine_seq"
+
+
+def test_ingestion_runs_do_not_use_precombine(fake_hopsworks):
+    fs, _ = fake_hopsworks
+    store = make(fake_hopsworks)
+
+    store.upsert(
+        tables.RUNS,
+        pd.DataFrame({"run_id": ["run-001"], "status": ["success"]}),
+    )
+
+    uploaded = fs.data["aw_ingestion_runs"]
+
+    assert "precombine_seq" not in uploaded.columns
+    assert "hudi_precombine_key" not in fs.created[0]
+
+
+def test_invalid_fetched_at_is_rejected(fake_hopsworks):
+    fs, _ = fake_hopsworks
+    store = make(fake_hopsworks)
+
+    frame = pd.DataFrame({
+        "timestamp_utc": hours(0, 1),
+        "temperature_c": [20.0, 21.0],
+        "fetched_at_utc": [None, None],
+    })
+
+    with pytest.raises(ValueError, match="fetched_at_utc"):
+        store.upsert(tables.RAW_OPENMETEO_WEATHER, frame)
+
+    assert not fs.created

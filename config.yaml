@@ -29,7 +29,7 @@ paths:
 
 hopsworks:
   project_name: null     # fill in for cloud mode
-  feature_group_version: 1
+  feature_group_version: 2
   table_prefix: aw_       # feature group names become aw_<table>
   time_travel_format: HUDI   # null = library default (DELTA in 5.x, needs an extra library); or HUDI
   wait_for_job: true         # wait for each write to finish before continuing
