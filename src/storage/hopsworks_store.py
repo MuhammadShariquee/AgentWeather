@@ -15,6 +15,7 @@ from src.utils.logging_utils import get_logger
 log = get_logger("storage.hopsworks")
 
 TIME_COLUMNS = ("timestamp_utc", "observed_at_utc")
+TIMESTAMP_DTYPE = "datetime64[us, UTC]"
 
 
 class HopsworksStore:
@@ -49,6 +50,30 @@ class HopsworksStore:
     def _event_time(self, df: pd.DataFrame) -> str | None:
         return next((c for c in TIME_COLUMNS if c in df.columns), None)
 
+    def _normalize_frame(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Prepare timestamps and null-only columns for Hopsworks."""
+        frame = df.copy()
+
+        # Match the microsecond UTC timestamp precision read back
+        # from the existing Hopsworks Feature Groups.
+        for column in TIME_COLUMNS:
+            if column in frame.columns:
+                frame[column] = (
+                    pd.to_datetime(frame[column], utc=True)
+                    .astype(TIMESTAMP_DTYPE)
+                )
+
+        # Hopsworks cannot infer an Arrow type from an entirely-null
+        # object column. Convert such columns to float64, preserving NaN.
+        for column in frame.columns:
+            if (
+                frame[column].isna().all()
+                and frame[column].dtype == "object"
+            ):
+                frame[column] = frame[column].astype("float64")
+
+        return frame
+
     def _get_or_create(
         self, table: str, df: pd.DataFrame, key: Sequence[str]
     ) -> Any:
@@ -65,7 +90,9 @@ class HopsworksStore:
             if self._time_travel_format:
                 kwargs["time_travel_format"] = self._time_travel_format
 
-            self._cache[table] = self._fs.get_or_create_feature_group(**kwargs)
+            self._cache[table] = self._fs.get_or_create_feature_group(
+                **kwargs
+            )
 
         return self._cache[table]
 
@@ -101,21 +128,26 @@ class HopsworksStore:
         df: pd.DataFrame,
         key: Sequence[str] | None = None,
     ) -> int:
+        if df.empty:
+            log.info("Skipping empty upload for table %s", table)
+            return 0
+
         key = list(key or TABLE_KEYS[table])
         started = time.perf_counter()
 
-        # Work on a copy so the caller's DataFrame remains unchanged.
-        frame = df.copy()
+        frame = self._normalize_frame(df)
 
-        # Hopsworks cannot infer an Arrow type from an entirely-null
-        # object column. Convert such columns to float64 while preserving
-        # their missing values as NaN.
-        for column in frame.columns:
-            if (
-                frame[column].isna().all()
-                and frame[column].dtype == "object"
-            ):
-                frame[column] = frame[column].astype("float64")
+        # Diagnostic: record timestamp types immediately before upload.
+        for column in TIME_COLUMNS:
+            if column in frame.columns:
+                log.info(
+                    "HOPSWORKS TIMESTAMP DEBUG | table=%s | column=%s "
+                    "| dtype=%s | sample=%s",
+                    table,
+                    column,
+                    frame[column].dtype,
+                    frame[column].head(3).tolist(),
+                )
 
         fg = self._get_or_create(table, frame, key)
 
