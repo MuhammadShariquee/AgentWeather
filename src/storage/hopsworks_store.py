@@ -48,6 +48,10 @@ class HopsworksStore:
     def _fg_name(self, table: str) -> str:
         return f"{self._prefix}{table}"
 
+    def _uses_hudi(self) -> bool:
+        """Only HUDI tables need the numeric precombine column; DELTA writes do not use it."""
+        return (self._time_travel_format or "").upper() == "HUDI"
+
     def _event_time(self, df: pd.DataFrame) -> str | None:
         return next((c for c in TIME_COLUMNS if c in df.columns), None)
 
@@ -86,7 +90,7 @@ class HopsworksStore:
         self, table: str, frame: pd.DataFrame
     ) -> pd.DataFrame:
         """Add numeric Hudi ordering to time-series tables only."""
-        if table == RUNS or self._event_time(frame) is None:
+        if not self._uses_hudi() or table == RUNS or self._event_time(frame) is None:
             return frame
 
         if PRECOMBINE_COLUMN in frame.columns:
@@ -128,7 +132,7 @@ class HopsworksStore:
                 "description": f"AgentWeather table '{table}' (Lahore)",
             }
 
-            if table != RUNS and self._event_time(df) is not None:
+            if self._uses_hudi() and table != RUNS and self._event_time(df) is not None:
                 kwargs["hudi_precombine_key"] = PRECOMBINE_COLUMN
 
             if self._time_travel_format:

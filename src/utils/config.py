@@ -187,6 +187,18 @@ def load_config(
         raise ConfigError("Cloud mode requires HOPSWORKS_API_KEY to be set")
 
     _validate_data_section(raw)
+    hopsworks_section = dict(raw.get("hopsworks") or {})
+    override_format = (env.get("HOPSWORKS_TIME_TRAVEL_FORMAT") or "").strip().upper()
+    if override_format:
+        if override_format not in ("HUDI", "DELTA"):
+            raise ConfigError("HOPSWORKS_TIME_TRAVEL_FORMAT must be HUDI or DELTA")
+        hopsworks_section["time_travel_format"] = override_format
+    override_version = (env.get("HOPSWORKS_FG_VERSION") or "").strip()
+    if override_version:
+        if not override_version.isdigit() or int(override_version) < 1:
+            raise ConfigError("HOPSWORKS_FG_VERSION must be a positive integer")
+        hopsworks_section["feature_group_version"] = int(override_version)
+    raw = {**raw, "hopsworks": hopsworks_section}
     hopsworks_project = (
         env.get("HOPSWORKS_PROJECT") or (raw.get("hopsworks") or {}).get("project_name") or None
     )

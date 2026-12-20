@@ -1,0 +1,40 @@
+name: Hopsworks check
+
+# Manual experiment on a DISPOSABLE feature group (aw_connection_test_*). Never touches production.
+# Run it from the Actions tab: first DELTA, then HUDI, and compare the two step summaries.
+on:
+  workflow_dispatch:
+    inputs:
+      format:
+        description: "Feature group table format to test"
+        type: choice
+        default: DELTA
+        options: [DELTA, HUDI]
+      commits:
+        description: "Number of commits (each = 1 update + 1 new row)"
+        default: "4"
+
+concurrency:
+  group: hopsworks-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-ingest.txt
+      - run: pip install -r requirements-ingest.txt   # pins hopsworks[python]==5.2.5 (includes the Delta library)
+      - name: Write check on a disposable feature group
+        env:
+          HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
+          HOPSWORKS_PROJECT: ${{ secrets.HOPSWORKS_PROJECT }}
+        run: python scripts/check_hopsworks.py --format ${{ inputs.format }} --commits ${{ inputs.commits }}

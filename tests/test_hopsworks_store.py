@@ -123,7 +123,7 @@ def test_delete_table(fake_hopsworks):
 
 def test_raw_upload_uses_fetched_at_for_numeric_precombine(fake_hopsworks):
     fs, _ = fake_hopsworks
-    store = make(fake_hopsworks)
+    store = make(fake_hopsworks, time_travel_format="HUDI")
 
     frame = pd.DataFrame({
         "timestamp_utc": hours(0, 1),
@@ -146,7 +146,7 @@ def test_raw_upload_uses_fetched_at_for_numeric_precombine(fake_hopsworks):
 
 def test_processed_upload_generates_numeric_precombine(fake_hopsworks):
     fs, _ = fake_hopsworks
-    store = make(fake_hopsworks)
+    store = make(fake_hopsworks, time_travel_format="HUDI")
 
     store.upsert(tables.OBSERVATIONS, sample())
 
@@ -174,7 +174,7 @@ def test_ingestion_runs_do_not_use_precombine(fake_hopsworks):
 
 def test_invalid_fetched_at_is_rejected(fake_hopsworks):
     fs, _ = fake_hopsworks
-    store = make(fake_hopsworks)
+    store = make(fake_hopsworks, time_travel_format="HUDI")
 
     frame = pd.DataFrame({
         "timestamp_utc": hours(0, 1),
@@ -210,3 +210,29 @@ def test_boolean_columns_are_native_python_bools_and_preserve_nulls(fake_hopswor
     assert type(values[0]) is bool
     assert type(values[1]) is bool
     assert values[2] is None
+
+
+def test_delta_tables_get_no_hudi_precombine_column_or_key(fake_hopsworks):
+    """DELTA writes are direct (no Hudi), so the HUDI-only precombine handling must not apply."""
+    fs, _ = fake_hopsworks
+    store = make(fake_hopsworks, time_travel_format="DELTA")
+    store.upsert(tables.RAW_OPENMETEO_WEATHER, pd.DataFrame({
+        "timestamp_utc": hours(0, 1), "temperature_c": [20.0, 21.0],
+        "fetched_at_utc": pd.to_datetime(["2026-12-14T10:00:00Z"] * 2, utc=True)}))
+    assert fs.created[0]["time_travel_format"] == "DELTA"
+    assert "hudi_precombine_key" not in fs.created[0]
+    assert "precombine_seq" not in fs.data["aw_raw_openmeteo_weather"].columns
+
+
+def test_library_default_format_also_skips_precombine(fake_hopsworks):
+    fs, _ = fake_hopsworks
+    make(fake_hopsworks).upsert(tables.FEATURES, sample())
+    assert "hudi_precombine_key" not in fs.created[0]
+    assert "precombine_seq" not in fs.data["aw_features_hourly"].columns
+
+
+def test_hudi_behaviour_is_unchanged(fake_hopsworks):
+    fs, _ = fake_hopsworks
+    make(fake_hopsworks, time_travel_format="HUDI").upsert(tables.FEATURES, sample())
+    assert fs.created[0]["hudi_precombine_key"] == "precombine_seq"
+    assert fs.data["aw_features_hourly"]["precombine_seq"].dtype == "int64"

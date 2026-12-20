@@ -78,3 +78,25 @@ def test_secrets_hidden_from_repr_and_reported_as_flags(tmp_path):
     assert "super-secret-key" not in repr(settings)
     assert settings.secrets.available()["OPENWEATHER_API_KEY"] is True
     assert settings.secrets.available()["GROQ_API_KEY"] is False
+
+
+def test_hopsworks_env_overrides(tmp_path):
+    env = {"HOPSWORKS_TIME_TRAVEL_FORMAT": " delta ", "HOPSWORKS_FG_VERSION": "3"}
+    settings = load_config(write(tmp_path, VALID_YAML), env=env)
+    assert settings.get("hopsworks.time_travel_format") == "DELTA"
+    assert settings.get("hopsworks.feature_group_version") == 3
+
+
+def test_empty_hopsworks_overrides_change_nothing(tmp_path):
+    text = VALID_YAML + "hopsworks: {time_travel_format: HUDI, feature_group_version: 2}\n"
+    settings = load_config(write(tmp_path, text),
+                           env={"HOPSWORKS_TIME_TRAVEL_FORMAT": "", "HOPSWORKS_FG_VERSION": ""})
+    assert settings.get("hopsworks.time_travel_format") == "HUDI"
+    assert settings.get("hopsworks.feature_group_version") == 2
+
+
+@pytest.mark.parametrize("env", [{"HOPSWORKS_TIME_TRAVEL_FORMAT": "ICEBERG"},
+                                 {"HOPSWORKS_FG_VERSION": "abc"}, {"HOPSWORKS_FG_VERSION": "0"}])
+def test_invalid_hopsworks_overrides_are_rejected(tmp_path, env):
+    with pytest.raises(ConfigError):
+        load_config(write(tmp_path, VALID_YAML), env=env)
