@@ -226,3 +226,6 @@ the labels in Phase 4.
 - AQICN's only found Lahore station has not updated for about 657 days, so live AQI cannot come from AQICN unless the extended probe finds another.
 - Open-Meteo air quality (planned AQI/UV source) is modelled at roughly 45 km resolution, not station data.
 - Open-Meteo's archive returns values for hours that have not happened yet; backfills must stop before today.
+
+
+Due to my FINALS couldnt properly work on this currenlty working a little somehow on my end but still not doing much as of my Finlas are going on 
